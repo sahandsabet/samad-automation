@@ -194,6 +194,61 @@ page_top('داشبورد', $u);
 
   <!-- Left Column | Reserve Options -->
   <div class="dashboard-col">
+    <!-- Reserve Status -->
+    <div class="glass-card grow-card">
+      <div class="card-header">
+        <div class="card-title">
+          <div class="card-title-icon" style="color:#34d399;background:rgba(16,185,129,0.14);border-color:rgba(16,185,129,0.28)">
+            <i class="fa-solid fa-list-check"></i>
+          </div>
+          <div>
+            <h3>وضعیت رزروها و آخرین اجرا</h3>
+            <p><?= !empty($u['last_run_at']) ? 'به‌روزرسانی شده در ' . esc(date('Y-m-d H:i', strtotime($u['last_run_at'] . ' UTC'))) : 'هنوز گزارشی ثبت نشده است' ?></p>
+          </div>
+        </div>
+        <?php if ($last): ?>
+          <span class="status-pill <?= esc($last['status']) ?>">
+            <?= esc($labels[$last['status']] ?? $last['status']) ?>
+          </span>
+        <?php endif; ?>
+      </div>
+
+      <div class="reservation-window">
+        <?php if ($last && !empty($last['lines'])): ?>
+          <?php foreach ($last['lines'] as $line):
+            $parts = explode(':', $line, 2);
+            $dayTitle = trim($parts[0] ?? $line);
+            $resultText = trim($parts[1] ?? '');
+
+            $rowClass = '';
+            $badgeClass = 'reserved-prev';
+            if (mb_strpos($resultText, 'رزرو شد') !== false && mb_strpos($resultText, 'قبلا') === false) {
+                $rowClass = 'res-new';
+                $badgeClass = 'reserved-now';
+            } elseif (mb_strpos($resultText, 'نشد') !== false || mb_strpos($resultText, 'خطا') !== false) {
+                $rowClass = 'res-warn';
+                $badgeClass = 'reserved-fail';
+            }
+          ?>
+            <div class="res-row <?= $rowClass ?>">
+              <div class="res-day-info">
+                <span class="res-dot"></span>
+                <span class="res-meta"><?= esc($dayTitle) ?></span>
+              </div>
+              <?php if ($resultText !== ''): ?>
+                <span class="res-badge <?= $badgeClass ?>"><?= esc($resultText) ?></span>
+              <?php endif; ?>
+            </div>
+          <?php endforeach; ?>
+        <?php else: ?>
+          <div style="text-align:center;padding:40px 20px;color:var(--text-secondary)">
+            <i class="fa-solid fa-calendar-day" style="font-size:2.2rem;margin-bottom:12px;opacity:0.5"></i>
+            <p>هنوز هیچ گزارش رزروی برای حساب شما ثبت نشده است. با انتشار برنامه غذایی یا کلیک روی «اجرای فوری»، وضعیت روزهای هفته اینجا نمایش داده می‌شود.</p>
+          </div>
+        <?php endif; ?>
+      </div>
+    </div>
+    
     <!-- Manual Run -->
     <div class="glass-card card-accent-top">
       <div class="card-header">
@@ -336,61 +391,7 @@ page_top('داشبورد', $u);
       </div>
     </div>
     
-    <!-- Reserve Status -->
-    <div class="glass-card grow-card">
-      <div class="card-header">
-        <div class="card-title">
-          <div class="card-title-icon" style="color:#34d399;background:rgba(16,185,129,0.14);border-color:rgba(16,185,129,0.28)">
-            <i class="fa-solid fa-list-check"></i>
-          </div>
-          <div>
-            <h3>وضعیت رزروها و آخرین اجرا</h3>
-            <p><?= !empty($u['last_run_at']) ? 'به‌روزرسانی شده در ' . esc(date('Y-m-d H:i', strtotime($u['last_run_at'] . ' UTC'))) : 'هنوز گزارشی ثبت نشده است' ?></p>
-          </div>
-        </div>
-        <?php if ($last): ?>
-          <span class="status-pill <?= esc($last['status']) ?>">
-            <?= esc($labels[$last['status']] ?? $last['status']) ?>
-          </span>
-        <?php endif; ?>
-      </div>
-
-      <div class="reservation-window">
-        <?php if ($last && !empty($last['lines'])): ?>
-          <?php foreach ($last['lines'] as $line):
-            $parts = explode(':', $line, 2);
-            $dayTitle = trim($parts[0] ?? $line);
-            $resultText = trim($parts[1] ?? '');
-
-            $rowClass = '';
-            $badgeClass = 'reserved-prev';
-            if (mb_strpos($resultText, 'رزرو شد') !== false && mb_strpos($resultText, 'قبلا') === false) {
-                $rowClass = 'res-new';
-                $badgeClass = 'reserved-now';
-            } elseif (mb_strpos($resultText, 'نشد') !== false || mb_strpos($resultText, 'خطا') !== false) {
-                $rowClass = 'res-warn';
-                $badgeClass = 'reserved-fail';
-            }
-          ?>
-            <div class="res-row <?= $rowClass ?>">
-              <div class="res-day-info">
-                <span class="res-dot"></span>
-                <span class="res-meta"><?= esc($dayTitle) ?></span>
-              </div>
-              <?php if ($resultText !== ''): ?>
-                <span class="res-badge <?= $badgeClass ?>"><?= esc($resultText) ?></span>
-              <?php endif; ?>
-            </div>
-          <?php endforeach; ?>
-        <?php else: ?>
-          <div style="text-align:center;padding:40px 20px;color:var(--text-secondary)">
-            <i class="fa-solid fa-calendar-day" style="font-size:2.2rem;margin-bottom:12px;opacity:0.5"></i>
-            <p>هنوز هیچ گزارش رزروی برای حساب شما ثبت نشده است. با انتشار برنامه غذایی یا کلیک روی «اجرای فوری»، وضعیت روزهای هفته اینجا نمایش داده می‌شود.</p>
-          </div>
-        <?php endif; ?>
-      </div>
-    </div>
-    
+    <!-- Support -->
     <div class="glass-card">
       <div class="card-header">
         <div class="card-title">
