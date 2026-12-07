@@ -132,6 +132,7 @@ function dining_fetch_profile(string $token): array {
 
 /** @return array ['status'=>'ok','payload'=>..] | ['status'=>'none'] | ['status'=>'error','message'=>..] */
 function dining_programs(string $token, string $weekStartYmd, int $selfId): array {
+    global $CFG;
     $url = DINING_BASE . '/rest/reservations/programs/v2?' . http_build_query([
         'selfId'        => $selfId,
         'weekStartDate' => $weekStartYmd . ' 00:00:00',
@@ -156,7 +157,7 @@ function dining_programs(string $token, string $weekStartYmd, int $selfId): arra
             $activeDaysCount++;
         }
     }
-    if ($activeDaysCount >= 4) {
+    if ($activeDaysCount >= (int)($CFG['active_days'] ?? 4)) {
         return ['status' => 'ok', 'payload' => $json['payload']];
     }
 
