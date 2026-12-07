@@ -95,12 +95,13 @@ function overview(): array {
 
     $users = [];
     $active = 0;
-    foreach (db()->query('SELECT id, student_number, sub_start, last_run_at FROM users ORDER BY id DESC LIMIT 3000') as $r) {
+    foreach (db()->query('SELECT id, student_number, first_name, last_name, sub_start, last_run_at FROM users ORDER BY id DESC LIMIT 3000') as $r) {
         $a = sub_active($r);
         if ($a) $active++;
         $users[] = [
             'id' => (int)$r['id'], 'sn' => (string)$r['student_number'], 'active' => $a,
             'days' => sub_days_left($r), 'last' => tz_fmt($r['last_run_at']),
+            'name' => trim($r['first_name'] . ' ' . $r['last_name']),
         ];
     }
 
@@ -335,7 +336,7 @@ $logged = adm_ok();
   const ST = {pending: 'در صف', running: 'در حال اجرا', done: 'انجام شد', failed: 'ناموفق', skipped: 'رد شد'};
   const RS = {done: 'کامل', partial: 'ناقص', skipped: 'بدون اولویت', no_program: 'برنامه نیست', auth_failed: 'خطای ورود', net_error: 'خطای شبکه'};
   const LBL = {id: 'شناسه', phone: 'تلفن', student_number: 'شماره دانشجویی', first_name: 'نام', last_name: 'نام خانوادگی', self_id: 'آیدی سلف',
-               sub_start: 'شروع اشتراک', created_at: 'زمان ثبت‌نام', last_run_at: 'آخرین اجرا', last_manual_run: 'آخرین اجرای دستی',
+               pizza_auto_enabled: 'پیتزای خودکار', sub_start: 'شروع اشتراک', created_at: 'زمان ثبت‌نام', last_run_at: 'آخرین اجرا', last_manual_run: 'آخرین اجرای دستی',
                dining_token_at: 'زمان دریافت توکن', failed_logins: 'ورود ناموفق', locked_until: 'قفل تا', priorities_updated_at: 'آخرین اولویت‌بندی'};
   let DATA = null;
   let currentJobFilter = '';
@@ -419,7 +420,7 @@ $logged = adm_ok();
       const r = h('div', 'adm-row');
       r.appendChild(h('span', 'adm-id', '#' + j.uid));
       const g = h('div', 'grow');
-      g.appendChild(h('div', 'adm-sn', j.sn || 'کاربر مهمان'));
+      g.appendChild(h('div', 'adm-name', j.name || 'کاربر مهمان'));
       g.appendChild(h('div', 'adm-meta', (RS[j.result] || j.result || '') + (j.attempts ? ' · تلاش ' + j.attempts : '') + (j.at ? ' · ' + j.at : '')));
       r.appendChild(g);
       r.appendChild(pill(j.status, ST[j.status] || j.status));
@@ -439,7 +440,7 @@ $logged = adm_ok();
       const r = h('div', 'adm-row');
       r.appendChild(h('span', 'adm-id', '#' + u.id));
       const g = h('div', 'grow');
-      g.appendChild(h('div', 'adm-sn', u.sn));
+      g.appendChild(h('div', 'adm-name', u.name));
       g.appendChild(h('div', 'adm-meta', u.last ? 'آخرین اجرا: ' + u.last : 'هنوز اجرای خودکاری نداشته است'));
       r.appendChild(g);
       r.appendChild(pill(u.active ? 'done' : 'failed', u.active ? u.days + ' روز مانده' : 'اشتراک منقضی'));
