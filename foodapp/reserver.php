@@ -339,3 +339,225 @@ function process_pending(string $week, int $budgetSec): int {
     }
     return $count;
 }
+
+/* ======(Optional Pizza Auto-Switch)====== */
+
+/**
+ * Runs only after every job in the normal weekly queue has left pending/running.
+ * It uses the same programs endpoint, token refresh flow and per-minute cron cadence
+ * as the main reserver. Each date is tracked independently to make DELETE/PUT retries safe.
+ */
+function process_pizza_auto_watch(string $weekStart): int {
+    // Do not start the secondary workflow while the primary queue is still running.
+    $q = db()->prepare("SELECT COUNT(*) FROM reserve_jobs WHERE week_start = ? AND status IN ('pending','running')");
+    $q->execute([$weekStart]);
+    if ((int)$q->fetchColumn() !== 0) return 0;
+
+    // A missing primary queue means this week was never enqueued; do not start a watcher.
+    $q = db()->prepare('SELECT COUNT(*) FROM reserve_jobs WHERE week_start = ?');
+    $q->execute([$weekStart]);
+    if ((int)$q->fetchColumn() === 0) return 0;
+
+    // Avoid two overlapping cron processes polling/cancelling for the same week.
+    $lockName = 'pizza_auto_' . str_replace('-', '', $weekStart);
+    $lock = db()->prepare('SELECT GET_LOCK(?, 0)');
+    $lock->execute([$lockName]);
+    if ((int)$lock->fetchColumn() !== 1) return 0;
+
+    $actions = 0;
+    try {
+        $users = db()->query('SELECT * FROM users WHERE pizza_auto_enabled = 1')->fetchAll();
+        $today = date('Y-m-d');
+
+        foreach ($users as $u) {
+            if (!sub_active($u)) continue;
+
+            $uid = (int)$u['id'];
+            // Create one independent state row for each valid reservation day (Saturday-Wednesday).
+            for ($i = 0; $i <= 4; $i++) {
+                $date = date('Y-m-d', strtotime($weekStart . " +$i days"));
+                db()->prepare(
+                    "INSERT IGNORE INTO pizza_auto_watch (user_id, week_start, program_date, status, updated_at)
+                     VALUES (?, ?, ?, 'watching', ?)"
+                )->execute([$uid, $weekStart, $date, utc_now()]);
+            }
+
+            $pendingDays = db()->prepare(
+                "SELECT COUNT(*) FROM pizza_auto_watch
+                 WHERE user_id = ? AND week_start = ? AND status <> 'done' AND program_date >= ?"
+            );
+            $pendingDays->execute([$uid, $weekStart, $today]);
+            if ((int)$pendingDays->fetchColumn() === 0) continue;
+
+            try {
+                $selfId = (int)($u['self_id'] ?? 1);
+                if ($selfId !== 1 && $selfId !== 2) $selfId = 1;
+                $token = user_token($u);
+                try {
+                    $programResult = dining_programs($token, $weekStart, $selfId);
+                } catch (DiningTokenExpired $e) {
+                    $token = user_token($u, true);
+                    $programResult = dining_programs($token, $weekStart, $selfId);
+                }
+                if (($programResult['status'] ?? '') !== 'ok') continue;
+
+                $payload = $programResult['payload'];
+                $programsByDate = [];
+                foreach (($payload['selfWeekPrograms'] ?? []) as $dayPrograms) {
+                    if (!is_array($dayPrograms) || !$dayPrograms) continue;
+                    foreach ($dayPrograms as $program) {
+                        $date = (string)($program['date'] ?? '');
+                        if ($date !== '') $programsByDate[$date][] = $program;
+                    }
+                }
+
+                $reservesByDate = [];
+                foreach (($payload['userWeekReserves'] ?? []) as $reserve) {
+                    if (empty($reserve['selected'])) continue;
+                    if ((int)($reserve['mealTypeId'] ?? 0) !== 2) continue; // lunch only
+                    $date = (string)($reserve['programDate'] ?? '');
+                    if ($date !== '') $reservesByDate[$date][] = $reserve;
+                }
+
+                $st = db()->prepare(
+                    "SELECT * FROM pizza_auto_watch
+                     WHERE user_id = ? AND week_start = ? AND status <> 'done' AND program_date >= ?
+                     ORDER BY program_date"
+                );
+                $st->execute([$uid, $weekStart, $today]);
+
+                foreach ($st->fetchAll() as $watch) {
+                    $date = (string)$watch['program_date'];
+                    if ($date < $today) continue; // Never alter a past day's reservation.
+
+                    $pizzaProgram = null;
+                    foreach (($programsByDate[$date] ?? []) as $program) {
+                        $isPizza = ((int)($program['foodId'] ?? 0) === 54)
+                            || food_key((string)($program['foodName'] ?? '')) === food_key('پیتزا');
+                        if (!$isPizza || (int)($program['mealTypeId'] ?? 0) !== 2) continue;
+                        if (!empty($program['reserveRuleViolated']) || !empty($program['hideInPanel'])) continue;
+                        $pizzaProgram = $program;
+                        break;
+                    }
+                    if (!$pizzaProgram) continue; // Pizza is not open for this date yet.
+
+                    $currentReserves = $reservesByDate[$date] ?? [];
+                    $currentReserve = $currentReserves[0] ?? null;
+
+                    // A previous PUT may have succeeded even if its response was lost.
+                    // Detect an already-booked pizza before attempting another PUT.
+                    $hasPizzaReserve = false;
+                    foreach ($currentReserves as $existing) {
+                        if (((int)($existing['foodId'] ?? 0) === 54)
+                            || food_key((string)($existing['foodNames'] ?? '')) === food_key('پیتزا')) {
+                            $hasPizzaReserve = true;
+                            break;
+                        }
+                    }
+                    if ($hasPizzaReserve) {
+                        db()->prepare(
+                            "UPDATE pizza_auto_watch SET status='done', updated_at=?, result='pizza_already_reserved' WHERE id=?"
+                        )->execute([utc_now(), $watch['id']]);
+                        continue;
+                    }
+
+                    // 'deleting' makes the DELETE operation recoverable if the HTTP response
+                    // is lost: on the next tick, we inspect whether the old reserve still exists.
+                    if ($watch['status'] === 'deleting') {
+                        $deletingReserve = null;
+                        foreach ($currentReserves as $existing) {
+                            if ((int)($existing['id'] ?? 0) === (int)($watch['reserve_id'] ?? 0)) {
+                                $deletingReserve = $existing;
+                                break;
+                            }
+                        }
+                        if ($deletingReserve) {
+                            $reserveId = (int)$deletingReserve['id'];
+                            try {
+                                [$deleted, $deleteMessage] = dining_delete_reserve($token, $reserveId);
+                            } catch (DiningTokenExpired $e) {
+                                $token = user_token($u, true);
+                                [$deleted, $deleteMessage] = dining_delete_reserve($token, $reserveId);
+                            }
+                            if (!$deleted) {
+                                app_log("pizza-auto delete retry failed user=$uid date=$date reserve=$reserveId message=$deleteMessage");
+                                continue;
+                            }
+                        }
+                        // The exact old reserve is gone; don't touch any newer manual reservation.
+                        db()->prepare(
+                            "UPDATE pizza_auto_watch SET status='pending_reserve', updated_at=?, result='old_reservation_deleted' WHERE id=?"
+                        )->execute([utc_now(), $watch['id']]);
+                    } elseif ($watch['status'] !== 'pending_reserve') {
+                        if (!$currentReserve) continue; // User has no selected lunch to replace.
+                        $reserveId = (int)($currentReserve['id'] ?? 0);
+                        if ($reserveId <= 0) continue;
+
+                        // Persist intent before DELETE so a lost response can be reconciled next tick.
+                        db()->prepare(
+                            "UPDATE pizza_auto_watch SET status='deleting', reserve_id=?, updated_at=?, result='deleting_old_reservation' WHERE id=?"
+                        )->execute([$reserveId, utc_now(), $watch['id']]);
+
+                        try {
+                            [$deleted, $deleteMessage] = dining_delete_reserve($token, $reserveId);
+                        } catch (DiningTokenExpired $e) {
+                            $token = user_token($u, true);
+                            [$deleted, $deleteMessage] = dining_delete_reserve($token, $reserveId);
+                        }
+                        if (!$deleted) {
+                            app_log("pizza-auto delete failed user=$uid date=$date reserve=$reserveId message=$deleteMessage");
+                            continue;
+                        }
+
+                        db()->prepare(
+                            "UPDATE pizza_auto_watch SET status='pending_reserve', updated_at=?, result='old_reservation_deleted' WHERE id=?"
+                        )->execute([utc_now(), $watch['id']]);
+                    }
+
+                    try {
+                        [$reserved, $reserveMessage] = dining_reserve(
+                            $token,
+                            (int)$pizzaProgram['programId'],
+                            (int)$pizzaProgram['foodTypeId'],
+                            (int)$pizzaProgram['mealTypeId']
+                        );
+                    } catch (DiningTokenExpired $e) {
+                        $token = user_token($u, true);
+                        [$reserved, $reserveMessage] = dining_reserve(
+                            $token,
+                            (int)$pizzaProgram['programId'],
+                            (int)$pizzaProgram['foodTypeId'],
+                            (int)$pizzaProgram['mealTypeId']
+                        );
+                    }
+
+                    if ($reserved) {
+                        db()->prepare(
+                            "UPDATE pizza_auto_watch SET status='done', updated_at=?, result='pizza_reserved' WHERE id=?"
+                        )->execute([utc_now(), $watch['id']]);
+                        app_log("pizza-auto success user=$uid date=$date");
+                        $actions++;
+                    } else {
+                        // Keep pending_reserve so the next cron tick retries without deleting anything else.
+                        db()->prepare(
+                            "UPDATE pizza_auto_watch SET updated_at=?, result=? WHERE id=?"
+                        )->execute([utc_now(), 'pizza_reserve_failed: ' . $reserveMessage, $watch['id']]);
+                        app_log("pizza-auto reserve failed user=$uid date=$date message=$reserveMessage");
+                    }
+                }
+            } catch (DiningAuthError $e) {
+                app_log("pizza-auto auth failed user=$uid: " . $e->getMessage());
+            } catch (DiningNetError | DiningTokenExpired $e) {
+                app_log("pizza-auto network error user=$uid: " . $e->getMessage());
+            } catch (Throwable $e) {
+                app_log("pizza-auto error user=$uid: " . $e->getMessage());
+            }
+        }
+    } finally {
+        $release = db()->prepare('SELECT RELEASE_LOCK(?)');
+        $release->execute([$lockName]);
+    }
+
+    return $actions;
+}
+

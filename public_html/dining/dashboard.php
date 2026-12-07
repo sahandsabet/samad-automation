@@ -14,7 +14,20 @@ if (isset($_GET['samad'])) {
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     csrf_check();
     $action = $_POST['action'] ?? 'save';
-    if (!sub_active($u)) {
+    if ($action === 'toggle_pizza_auto') {
+        $enabled = ((string)($_POST['pizza_auto_enabled'] ?? '0') === '1') ? 1 : 0;
+        if ($enabled && !sub_active($u)) {
+            $toastMsg = 'برای فعال‌سازی این قابلیت ابتدا اشتراک را تمدید کنید.';
+            $toastType = 'error';
+        } else {
+            db()->prepare('UPDATE users SET pizza_auto_enabled = ? WHERE id = ?')->execute([$enabled, $u['id']]);
+            $u = reload_user((int)$u['id']);
+            $toastMsg = $enabled
+                ? 'جایگزینی خودکار پیتزا فعال شد.'
+                : 'جایگزینی خودکار پیتزا غیرفعال شد.';
+            $toastType = 'success';
+        }
+    } elseif (!sub_active($u)) {
         $toastMsg = 'اشتراک شما منقضی شده است. ابتدا اشتراک را تمدید کنید.';
         $toastType = 'error';
     } elseif ($action === 'run_now') {
@@ -53,6 +66,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 $foods  = user_food_order((int)$u['id']);
 $reservationDays = user_reservation_days((int)$u['id']);
 $active = sub_active($u);
+$pizzaAutoEnabled = !empty($u['pizza_auto_enabled']);
 $daysLeft = sub_days_left($u);
 $last   = $u['last_run_result'] ? json_decode($u['last_run_result'], true) : null;
 $labels = [
@@ -232,6 +246,43 @@ page_top('داشبورد', $u);
         <p class="reservation-days-note">این انتخاب برای رزرو خودکار و اجرای فوری اعمال می‌شود. حداقل یک روز را انتخاب کنید.</p>
         <button type="submit" class="btn-gradient btn-emerald" <?= $active ? '' : 'disabled' ?>>
           <i class="fa-solid fa-floppy-disk"></i> ذخیره روزهای انتخابی
+        </button>
+      </form>
+    </div>
+
+    <!-- Optional Pizza Auto-Switch -->
+    <div class="glass-card card-accent-top">
+      <div class="card-header">
+        <div class="card-title">
+          <div class="card-title-icon" style="color:#f97316;background:rgba(249,115,22,0.14);border-color:rgba(249,115,22,0.28)">
+            <i class="fa-solid fa-pizza-slice"></i>
+          </div>
+          <div>
+            <h3>جایگزینی خودکار غذا با پیتزا</h3>
+            <p>در صورت باز شدن پیتزا، غذای ناهار همان روز با پیتزا جایگزین می‌شود.</p>
+          </div>
+        </div>
+        <span class="status-pill <?= $pizzaAutoEnabled ? 'done' : 'failed' ?>">
+          <?= $pizzaAutoEnabled ? 'فعال' : 'غیرفعال' ?>
+        </span>
+      </div>
+
+      <form method="post" data-loading>
+        <?= csrf_field() ?>
+        <input type="hidden" name="action" value="toggle_pizza_auto">
+        <input type="hidden" name="pizza_auto_enabled" value="0">
+        <label class="reservation-day-option" style="display:flex;align-items:center;gap:12px;padding:14px 16px;margin-bottom:14px">
+          <input type="checkbox" name="pizza_auto_enabled" value="1" <?= $pizzaAutoEnabled ? 'checked' : '' ?>>
+          <span class="reservation-day-check" aria-hidden="true"><i class="fa-solid fa-check"></i></span>
+          <span class="reservation-day-name">فعال‌سازی بررسی و رزرو خودکار پیتزا</span>
+        </label>
+        <p class="reservation-days-note">
+          این فرایند کاملاً جدا از رزرو اصلی است و فقط پس از پایان همه رزروهای اصلی شروع می‌شود.
+          بررسی در روزهای شنبه تا چهارشنبه انجام می‌شود و از پنجشنبه متوقف خواهد شد.
+          در صورت باز شدن پیتزا، رزرو ناهار همان روز حذف و پیتزا جایگزین می‌شود.
+        </p>
+        <button type="submit" class="btn-gradient btn-emerald" <?= ($active || $pizzaAutoEnabled) ? '' : 'disabled' ?>>
+          <i class="fa-solid fa-floppy-disk"></i> ذخیره وضعیت پیتزا
         </button>
       </form>
     </div>

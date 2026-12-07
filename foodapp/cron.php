@@ -10,13 +10,16 @@ if ($debug_mode == true) {
     job_state_set('cron_heartbeat', date('c'));
 }
 
-$dow    = (int)date('N');   // 0 = Sunday | 6 = Saturday
+$dow    = (int)date('N');   // PHP N: Monday=1 ... Sunday=7
 $minute = (int)date('i');
 $target = next_saturday_ymd();
+$shouldProbe = ($dow === 1 && $minute % 10 === 0)
+            || ($dow === 2 && $minute % 2 === 0)
+            || ($dow === 3);
+$shouldPizzaWatch = $shouldProbe; // Same polling cadence as the primary menu probe
 
 if (job_state_get('enqueued_week') !== $target) {
     // Every 10 mins on Mondays, 2 mins on Tuesdays, 1 min on Wednesday
-    $shouldProbe = ($dow === 1 && $minute % 10 === 0) || ($dow === 2 && $minute % 2 === 0) || $dow === 3;
     if ($shouldProbe) {
         $r = probe_week($target);
         if ($r === 'found') {
@@ -29,5 +32,11 @@ if (job_state_get('enqueued_week') !== $target) {
 
 $week = job_state_get('enqueued_week');
 if ($week !== null && $week >= date('Y-m-d')) {
+    // Primary reservation queue always gets the first and exclusive opportunity to run.
     process_pending($week, 50);
+    // Secondary pizza watcher starts only after every primary job is finished.
+    // It follows the same Monday/Tuesday/Wednesday polling cadence as the main menu probe.
+    if ($shouldPizzaWatch) {
+        process_pizza_auto_watch($week);
+    }
 }

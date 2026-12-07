@@ -180,6 +180,16 @@ function dining_reserve(string $token, int $programId, int $foodTypeId, int $mea
     return [$ok, (string)($json['messageFa'] ?? "HTTP $code")];
 }
 
+/** Deletes an existing reservation by its reserve ID. */
+function dining_delete_reserve(string $token, int $reserveId): array {
+    [$code, $json] = dining_http('DELETE', DINING_BASE . "/rest/reserves/$reserveId",
+        ['Authorization: Bearer ' . $token], null, 'delete-reserve');
+    if ($code === 401) throw new DiningTokenExpired();
+    $isErr = is_array($json) && (($json['type'] ?? '') === 'ERROR');
+    $ok = $code >= 200 && $code < 300 && !$isErr;
+    return [$ok, (string)($json['messageFa'] ?? $json['message'] ?? "HTTP $code")];
+}
+
 /** Normalizing food names for matching: spaces, periods, parentheses, Arabic variants, and zero-width non-joiners are ignored */
 function food_key(string $s): string {
     $s = strtr($s, ['ي' => 'ی', 'ك' => 'ک', 'ۀ' => 'ه', 'ة' => 'ه']);
