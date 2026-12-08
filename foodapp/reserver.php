@@ -428,9 +428,6 @@ function process_pizza_auto_watch(string $weekStart): int {
             }
             if (!$pizzaByDate) continue; // Still watching; next Cron cadence checks again.
 
-            // Claim the self/week before fanning out, so another cron cannot start a second batch.
-            job_state_set($stateKey, $weekStart);
-
             $usersSt = db()->prepare(
                 "SELECT * FROM users
                  WHERE self_id = ? AND pizza_auto_enabled = 1 AND sub_start > ?
