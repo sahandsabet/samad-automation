@@ -420,7 +420,7 @@ $logged = adm_ok();
       const r = h('div', 'adm-row');
       r.appendChild(h('span', 'adm-id', '#' + j.uid));
       const g = h('div', 'grow');
-      g.appendChild(h('div', 'adm-name', j.name || 'کاربر مهمان'));
+      g.appendChild(h('div', 'adm-sn', j.sn || 'کاربر مهمان'));
       g.appendChild(h('div', 'adm-meta', (RS[j.result] || j.result || '') + (j.attempts ? ' · تلاش ' + j.attempts : '') + (j.at ? ' · ' + j.at : '')));
       r.appendChild(g);
       r.appendChild(pill(j.status, ST[j.status] || j.status));
