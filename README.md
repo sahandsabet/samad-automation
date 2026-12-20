@@ -257,13 +257,13 @@ For an authorized deployment:
 
 The current selectable days are:
 
-    Internal value Day
-  ---------------- -----------
-                 0 Saturday
-                 1 Sunday
-                 2 Monday
-                 3 Tuesday
-                 4 Wednesday
+| Internal value | Day |
+|---:|---|
+| 0 | Saturday |
+| 1 | Sunday |
+| 2 | Monday |
+| 3 | Tuesday |
+| 4 | Wednesday |
 
 Each user must select at least one day. Reservations are not submitted
 for days that the user has not selected. This setting is checked in both
